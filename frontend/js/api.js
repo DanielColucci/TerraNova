@@ -8,7 +8,7 @@
 
     function baseUrl() {
         var cfg = window.TERRANOVA_CONFIG || {};
-        var u = (cfg.API_BASE_URL || 'http://localhost:8080').trim();
+        var u = (cfg.API_BASE_URL || 'https://terranova-production-c3e4f16e.up.railway.app').trim();
         return u.replace(/\/+$/, '');
     }
 
