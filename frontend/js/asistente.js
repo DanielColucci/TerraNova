@@ -87,7 +87,10 @@
 
         function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
         function leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-        function modeloElegido() { return document.querySelector('input[name="modelo"]:checked').value; }
+        function modeloElegido() {
+            var r = document.querySelector('input[name="modelo"]:checked');
+            return r ? r.value : 'gemini';
+        }
 
         function pedir(path, opciones) {
             return TN.fetch(path, opciones).then(function (resp) {
@@ -330,6 +333,7 @@
         });
 
         var modeloGuardado = leer(CLAVE_MODELO);
+        if (modeloGuardado === 'ollama') { modeloGuardado = 'groq'; guardar(CLAVE_MODELO, 'groq'); }
         if (modeloGuardado) {
             var radio = document.querySelector('input[name="modelo"][value="' + modeloGuardado + '"]');
             if (radio) { radio.checked = true; }

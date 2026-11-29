@@ -30,7 +30,11 @@
 
         function guardar(k, v, sesion) { try { (sesion ? sessionStorage : localStorage).setItem(k, v); } catch (e) { } }
         function leer(k, sesion) { try { return (sesion ? sessionStorage : localStorage).getItem(k); } catch (e) { return null; } }
-        function modelo() { return leer(CLAVE_MODELO) || 'gemini'; }
+        function modelo() {
+            var m = leer(CLAVE_MODELO);
+            if (m === 'ollama') { m = 'groq'; guardar(CLAVE_MODELO, 'groq'); }
+            return m || 'gemini';
+        }
 
         function pedir(path, op) {
             return TN.fetch(path, op).then(function (r) {

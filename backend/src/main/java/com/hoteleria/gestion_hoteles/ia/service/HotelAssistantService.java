@@ -23,7 +23,8 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Recibe una pregunta en lenguaje natural y la responde con el modelo elegido (ollama o gemini).
+ * Recibe una pregunta en lenguaje natural y la responde con el modelo elegido (gemini o groq),
+ * con respaldo automático al otro proveedor si el primero falla por cuota o error de API.
  * El modelo no ve la base de datos: solo puede pedir las Tools registradas en AiConfig.
  * Las escrituras de reservaciones NO las hace el modelo: la Tool las deja pendientes y se ejecutan aquí
  * cuando el usuario responde «sí» (ver ConfirmacionAcciones).
@@ -188,13 +189,13 @@ public class HotelAssistantService {
 
     private static final Pattern CHAT_DE_USUARIO = Pattern.compile("^u\\d+_.*");
 
-    private final ChatClient ollamaClient;
+    private final ChatClient groqClient;
     private final ChatClient geminiClient;
-    private final ChatClient ollamaUsuarioClient;
+    private final ChatClient groqUsuarioClient;
     private final ChatClient geminiUsuarioClient;
-    private final ChatClient ollamaGerenteClient;
+    private final ChatClient groqGerenteClient;
     private final ChatClient geminiGerenteClient;
-    private final ChatClient ollamaRecepcionClient;
+    private final ChatClient groqRecepcionClient;
     private final ChatClient geminiRecepcionClient;
     private final ToolAuditoria auditoria;
     private final ConfirmacionAcciones confirmaciones;
@@ -202,26 +203,26 @@ public class HotelAssistantService {
     private final ChatMemory chatMemory;
     private final HistorialChat historial;
 
-    public HotelAssistantService(@Qualifier("ollamaClient") ChatClient ollamaClient,
+    public HotelAssistantService(@Qualifier("groqClient") ChatClient groqClient,
                                  @Qualifier("geminiClient") ChatClient geminiClient,
-                                 @Qualifier("ollamaUsuarioClient") ChatClient ollamaUsuarioClient,
+                                 @Qualifier("groqUsuarioClient") ChatClient groqUsuarioClient,
                                  @Qualifier("geminiUsuarioClient") ChatClient geminiUsuarioClient,
-                                 @Qualifier("ollamaGerenteClient") ChatClient ollamaGerenteClient,
+                                 @Qualifier("groqGerenteClient") ChatClient groqGerenteClient,
                                  @Qualifier("geminiGerenteClient") ChatClient geminiGerenteClient,
-                                 @Qualifier("ollamaRecepcionClient") ChatClient ollamaRecepcionClient,
+                                 @Qualifier("groqRecepcionClient") ChatClient groqRecepcionClient,
                                  @Qualifier("geminiRecepcionClient") ChatClient geminiRecepcionClient,
                                  ToolAuditoria auditoria,
                                  ConfirmacionAcciones confirmaciones,
                                  GuardiaConsultas guardia,
                                  ChatMemory chatMemory,
                                  HistorialChat historial) {
-        this.ollamaClient = ollamaClient;
+        this.groqClient = groqClient;
         this.geminiClient = geminiClient;
-        this.ollamaUsuarioClient = ollamaUsuarioClient;
+        this.groqUsuarioClient = groqUsuarioClient;
         this.geminiUsuarioClient = geminiUsuarioClient;
-        this.ollamaGerenteClient = ollamaGerenteClient;
+        this.groqGerenteClient = groqGerenteClient;
         this.geminiGerenteClient = geminiGerenteClient;
-        this.ollamaRecepcionClient = ollamaRecepcionClient;
+        this.groqRecepcionClient = groqRecepcionClient;
         this.geminiRecepcionClient = geminiRecepcionClient;
         this.auditoria = auditoria;
         this.confirmaciones = confirmaciones;
@@ -250,8 +251,8 @@ public class HotelAssistantService {
             throw new IllegalArgumentException("La pregunta es demasiado larga (máximo " + MAX_PREGUNTA + " caracteres).");
         }
         UsuarioActual usuario = usuarioActual();
-        ChatClient cliente = resolverCliente(modelo, usuario);
-        String nombreModelo = modelo.trim().toLowerCase(Locale.ROOT);
+        String nombreModelo = normalizarModelo(modelo);
+        ChatClient cliente = resolverCliente(nombreModelo, usuario);
         String id = conversacionDe(conversationId, usuario);
         String texto = pregunta.strip();
 
@@ -267,6 +268,30 @@ public class HotelAssistantService {
         registrar(id, "asistente", respuesta.respuesta(), respuesta.modelo(), respuesta.herramientasUsadas(),
                 respuesta.tiempoMs(), null);
         return respuesta;
+    }
+
+    private record IntentoModelo(String contenido, List<String> herramientas, long ms, RuntimeException fallo) { }
+
+    private IntentoModelo invocar(ChatClient cliente, String id, UsuarioActual usuario, String pregunta) {
+        long inicio = System.nanoTime();
+        auditoria.iniciar();
+        confirmaciones.iniciar(id);
+        String contenido = null;
+        RuntimeException fallo = null;
+        try {
+            contenido = cliente.prompt()
+                    .system(sistemaConFecha(id, usuario))
+                    .user(pregunta)
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
+                    .call()
+                    .content();
+        } catch (RuntimeException e) {
+            fallo = e;
+        }
+        confirmaciones.finalizar();
+        List<String> herramientas = auditoria.finalizar();
+        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        return new IntentoModelo(contenido, herramientas, ms, fallo);
     }
 
     private RespuestaIA responder(String pregunta, String nombreModelo, ChatClient cliente, String id,
@@ -293,31 +318,34 @@ public class HotelAssistantService {
             return new RespuestaIA(nombreModelo, rechazo.get(), List.of(), 0);
         }
 
-        // 3) Modelo + herramientas
+        // 3) Modelo principal + herramientas (con respaldo automático al otro proveedor si falla por API/cuota)
         log.info("[IA] chat={} modelo={} pregunta=\"{}\"", id, nombreModelo, pregunta);
-        long inicio = System.nanoTime();
-        auditoria.iniciar();
-        confirmaciones.iniciar(id);
-        String contenido = null;
-        RuntimeException fallo = null;
-        try {
-            contenido = cliente.prompt()
-                    .system(sistemaConFecha(id, usuario))
-                    .user(pregunta)
-                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
-                    .call()
-                    .content();
-        } catch (RuntimeException e) {
-            fallo = e;
-        }
-        confirmaciones.finalizar();
-        List<String> herramientas = auditoria.finalizar();
-        long ms = (System.nanoTime() - inicio) / 1_000_000;
+        String modeloUsado = nombreModelo;
+        IntentoModelo intento = invocar(cliente, id, usuario, pregunta);
 
-        if (fallo != null) {
+        if (intento.fallo() != null) {
             log.error("[IA] fallo con {} tras {} ms | causa completa: {}",
-                    nombreModelo, ms, describirCausa(fallo), fallo);
-            throw new AsistenteNoDisponibleException(mensajeDeFallo(nombreModelo, fallo), fallo);
+                    nombreModelo, intento.ms(), describirCausa(intento.fallo()), intento.fallo());
+            if (esErrorBaseDatos(intento.fallo())) {
+                throw new AsistenteNoDisponibleException(mensajeDeFallo(nombreModelo, intento.fallo()), intento.fallo());
+            }
+
+            // Descarta cualquier acción pendiente incompleta antes de reintentar con el proveedor de respaldo
+            confirmaciones.descartar(id);
+            String modeloRespaldo = "gemini".equals(nombreModelo) ? "groq" : "gemini";
+            log.warn("[IA] activando respaldo automático para chat={}: {} -> {}", id, nombreModelo, modeloRespaldo);
+
+            IntentoModelo respaldo = invocar(resolverCliente(modeloRespaldo, usuario), id, usuario, pregunta);
+            if (respaldo.fallo() != null) {
+                log.error("[IA] respaldo {} también falló tras {} ms | causa completa: {}",
+                        modeloRespaldo, respaldo.ms(), describirCausa(respaldo.fallo()), respaldo.fallo());
+                throw new AsistenteNoDisponibleException(
+                        mensajeDeFalloConRespaldo(nombreModelo, modeloRespaldo, respaldo.fallo()), respaldo.fallo());
+            }
+            modeloUsado = modeloRespaldo;
+            intento = respaldo;
+            log.info("[IA] respaldo {} respondió correctamente en {} ms (tras fallo de {}), herramientas usadas: {}",
+                    modeloUsado, intento.ms(), nombreModelo, intento.herramientas());
         }
 
         // 4) Si una herramienta dejó una acción pendiente, el resumen oficial lo redacta el servidor (no el modelo)
@@ -325,12 +353,12 @@ public class HotelAssistantService {
         if (nueva.isPresent()) {
             String resumen = "Esto es lo que voy a hacer:\n\n" + nueva.get().resumen()
                     + "\n\n¿Lo confirmas? Responde «sí» para ejecutarlo o «no» para descartarlo.";
-            log.info("[IA] acción pendiente de confirmación: {} ({} ms)", nueva.get().herramienta(), ms);
-            return new RespuestaIA(nombreModelo, resumen, herramientas, ms, true);
+            log.info("[IA] acción pendiente de confirmación ({}): {} ({} ms)", modeloUsado, nueva.get().herramienta(), intento.ms());
+            return new RespuestaIA(modeloUsado, resumen, intento.herramientas(), intento.ms(), true);
         }
 
-        log.info("[IA] respuesta lista en {} ms, herramientas usadas: {}", ms, herramientas);
-        return new RespuestaIA(nombreModelo, limpiar(contenido), herramientas, ms);
+        log.info("[IA] respuesta lista con {} en {} ms, herramientas usadas: {}", modeloUsado, intento.ms(), intento.herramientas());
+        return new RespuestaIA(modeloUsado, limpiar(intento.contenido()), intento.herramientas(), intento.ms());
     }
 
     private RespuestaIA ejecutarPendiente(String id, String nombreModelo) {
@@ -444,17 +472,24 @@ public class HotelAssistantService {
         return limpio;
     }
 
-    /** El rol decide QUÉ cliente (y por tanto qué herramientas) se usa: administrador = todo; gerente = lectura; recepción = mostrador; huésped = restringido. */
-    private ChatClient resolverCliente(String modelo, UsuarioActual u) {
+    private static String normalizarModelo(String modelo) {
         String m = modelo == null ? "" : modelo.trim().toLowerCase(Locale.ROOT);
-        boolean ollama = m.equals("ollama");
-        if (!ollama && !m.equals("gemini")) {
-            throw new IllegalArgumentException("Modelo no válido. Usa model=ollama o model=gemini.");
+        if (m.equals("ollama")) {
+            return "groq";
         }
-        if (u.esAdmin()) { return ollama ? ollamaClient : geminiClient; }
-        if (u.esGerente()) { return ollama ? ollamaGerenteClient : geminiGerenteClient; }
-        if (u.esRecepcionista()) { return ollama ? ollamaRecepcionClient : geminiRecepcionClient; }
-        return ollama ? ollamaUsuarioClient : geminiUsuarioClient;
+        if (!m.equals("groq") && !m.equals("gemini")) {
+            throw new IllegalArgumentException("Modelo no válido. Usa model=gemini o model=groq.");
+        }
+        return m;
+    }
+
+    /** El rol decide QUÉ cliente (y por tanto qué herramientas) se usa: administrador = todo; gerente = lectura; recepción = mostrador; huésped = restringido. */
+    private ChatClient resolverCliente(String modeloNormalizado, UsuarioActual u) {
+        boolean groq = "groq".equals(modeloNormalizado);
+        if (u.esAdmin()) { return groq ? groqClient : geminiClient; }
+        if (u.esGerente()) { return groq ? groqGerenteClient : geminiGerenteClient; }
+        if (u.esRecepcionista()) { return groq ? groqRecepcionClient : geminiRecepcionClient; }
+        return groq ? groqUsuarioClient : geminiUsuarioClient;
     }
 
     private static String promptDe(UsuarioActual u) {
@@ -492,18 +527,32 @@ public class HotelAssistantService {
         return sinPensamiento.isEmpty() ? contenido.strip() : sinPensamiento;
     }
 
-    private String mensajeDeFallo(String modelo, Throwable error) {
+    private static boolean esErrorBaseDatos(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof DataAccessException) {
-                return "No se pudo consultar la base de datos. Verifica que MySQL esté en ejecución e inténtalo de nuevo.";
+                return true;
             }
         }
-        if ("ollama".equals(modelo)) {
-            return "No se pudo obtener respuesta de Ollama. Verifica que Ollama esté en ejecución (http://localhost:11434), "
-                    + "que el modelo esté descargado (ollama pull llama3.2) y vuelve a intentarlo.";
+        return false;
+    }
+
+    private String mensajeDeFallo(String modelo, Throwable error) {
+        if (esErrorBaseDatos(error)) {
+            return "No se pudo consultar la base de datos. Verifica que MySQL esté en ejecución e inténtalo de nuevo.";
+        }
+        if ("groq".equals(modelo)) {
+            return "No se pudo obtener respuesta de Groq. Verifica que GROQ_API_KEY y GROQ_MODEL sean válidos y vuelve a intentarlo.";
         }
         return "No se pudo obtener respuesta de Gemini. Verifica que la API key (GEMINI_API_KEY) sea válida "
                 + "y que tengas conexión a internet.";
+    }
+
+    private String mensajeDeFalloConRespaldo(String principal, String respaldo, Throwable errorRespaldo) {
+        if (esErrorBaseDatos(errorRespaldo)) {
+            return "No se pudo consultar la base de datos. Verifica que MySQL esté en ejecución e inténtalo de nuevo.";
+        }
+        return "No se pudo obtener respuesta ni del proveedor principal (" + principal + ") ni del respaldo (" + respaldo
+                + "). Verifica las claves GEMINI_API_KEY / GROQ_API_KEY e inténtalo de nuevo en unos momentos.";
     }
 
     /** Construye la cadena completa de causas (clase, mensaje y código HTTP/interno si existe) para diagnóstico en logs. */
@@ -529,10 +578,10 @@ public class HotelAssistantService {
         return sb.toString();
     }
 
-    /** Extrae código HTTP o estado interno de excepciones de SDK (ej. Google GenAI ApiException: code() / status()). */
+    /** Extrae código HTTP o estado interno de excepciones de SDK (ej. Google GenAI ApiException / OpenAI OpenAIServiceException). */
     private static String extraerCodigo(Throwable t) {
         StringBuilder sb = new StringBuilder();
-        for (String metodo : List.of("code", "status", "getStatusCode", "getStatusText")) {
+        for (String metodo : List.of("code", "status", "statusCode", "getStatusCode", "getStatusText")) {
             try {
                 var m = t.getClass().getMethod(metodo);
                 Object v = m.invoke(t);

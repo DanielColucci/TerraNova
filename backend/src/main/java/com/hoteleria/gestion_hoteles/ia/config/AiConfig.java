@@ -12,23 +12,24 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.google.genai.GoogleGenAiChatModel;
-import org.springframework.ai.ollama.OllamaChatModel;
+import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Un ChatClient por proveedor, ambos con las mismas Tools y la misma memoria de chat (MessageChatMemoryAdvisor).
+ * Un ChatClient por proveedor (Groq vía OpenAI-compatible y Gemini), ambos con las mismas Tools por rol
+ * y la misma memoria de chat persistente (MessageChatMemoryAdvisor).
  * Las Tools de consulta son de solo lectura; ReservationTool puede escribir, pero solo con confirmación del usuario.
  * El prompt de sistema se arma en HotelAssistantService (incluye la fecha actual).
  */
 @Configuration
 public class AiConfig {
 
-    @Bean("ollamaClient")
-    public ChatClient ollamaClient(OllamaChatModel chatModel, ChatMemory chatMemory,
-                                   HotelInfoTool hotelInfoTool, RoomInfoTool roomInfoTool,
-                                   AvailabilityTool availabilityTool, StayInfoTool stayInfoTool,
-                                   ExecutiveStatsTool executiveStatsTool, ReservationTool reservationTool) {
+    @Bean("groqClient")
+    public ChatClient groqClient(OpenAiChatModel chatModel, ChatMemory chatMemory,
+                                 HotelInfoTool hotelInfoTool, RoomInfoTool roomInfoTool,
+                                 AvailabilityTool availabilityTool, StayInfoTool stayInfoTool,
+                                 ExecutiveStatsTool executiveStatsTool, ReservationTool reservationTool) {
         return ChatClient.builder(chatModel)
                 .defaultTools(hotelInfoTool, roomInfoTool, availabilityTool, stayInfoTool, executiveStatsTool, reservationTool)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -51,9 +52,9 @@ public class AiConfig {
     // reservaciones. No reciben RoomInfoTool (ocupadas/mantenimiento), StayInfoTool ni ExecutiveStatsTool.
     // ------------------------------------------------------------------
 
-    @Bean("ollamaUsuarioClient")
-    public ChatClient ollamaUsuarioClient(OllamaChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
-                                          AvailabilityTool availabilityTool, UsuarioReservationTool usuarioReservationTool) {
+    @Bean("groqUsuarioClient")
+    public ChatClient groqUsuarioClient(OpenAiChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
+                                        AvailabilityTool availabilityTool, UsuarioReservationTool usuarioReservationTool) {
         return ChatClient.builder(chatModel)
                 .defaultTools(hotelInfoTool, availabilityTool, usuarioReservationTool)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -75,9 +76,9 @@ public class AiConfig {
     // RECEPCIONISTA: operación de mostrador (hoteles, habitaciones, disponibilidad, estancias y reservaciones).
     // ------------------------------------------------------------------
 
-    @Bean("ollamaGerenteClient")
-    public ChatClient ollamaGerenteClient(OllamaChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
-                                          ExecutiveStatsTool executiveStatsTool, GerenteInformeTool gerenteInformeTool) {
+    @Bean("groqGerenteClient")
+    public ChatClient groqGerenteClient(OpenAiChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
+                                        ExecutiveStatsTool executiveStatsTool, GerenteInformeTool gerenteInformeTool) {
         return ChatClient.builder(chatModel)
                 .defaultTools(hotelInfoTool, executiveStatsTool, gerenteInformeTool)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
@@ -93,10 +94,10 @@ public class AiConfig {
                 .build();
     }
 
-    @Bean("ollamaRecepcionClient")
-    public ChatClient ollamaRecepcionClient(OllamaChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
-                                            RoomInfoTool roomInfoTool, AvailabilityTool availabilityTool,
-                                            StayInfoTool stayInfoTool, ReservationTool reservationTool) {
+    @Bean("groqRecepcionClient")
+    public ChatClient groqRecepcionClient(OpenAiChatModel chatModel, ChatMemory chatMemory, HotelInfoTool hotelInfoTool,
+                                          RoomInfoTool roomInfoTool, AvailabilityTool availabilityTool,
+                                          StayInfoTool stayInfoTool, ReservationTool reservationTool) {
         return ChatClient.builder(chatModel)
                 .defaultTools(hotelInfoTool, roomInfoTool, availabilityTool, stayInfoTool, reservationTool)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())

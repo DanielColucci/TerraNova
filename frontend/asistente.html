@@ -43,8 +43,8 @@
                         <div class="btn-group" role="group" aria-label="Modelo de IA">
                             <input type="radio" class="btn-check" name="modelo" id="modeloGemini" value="gemini" checked>
                             <label class="btn btn-soft btn-sm" for="modeloGemini"><i class="bi bi-cloud me-1"></i>Gemini</label>
-                            <input type="radio" class="btn-check" name="modelo" id="modeloOllama" value="ollama">
-                            <label class="btn btn-soft btn-sm" for="modeloOllama"><i class="bi bi-pc-display me-1"></i>Ollama (local)</label>
+                            <input type="radio" class="btn-check" name="modelo" id="modeloGroq" value="groq">
+                            <label class="btn btn-soft btn-sm" for="modeloGroq"><i class="bi bi-stars me-1"></i>Groq</label>
                         </div>
                     </div>
 
@@ -69,7 +69,7 @@
                                       placeholder="Escribe tu mensaje… (Enter envía, Shift+Enter salto de línea)"></textarea>
                             <button type="submit" class="btn btn-tn" id="btnEnviar"><i class="bi bi-send me-1"></i>Enviar</button>
                         </form>
-                        <div class="form-hint mt-2">Cada chat tiene su propia memoria. Los modelos locales pueden tardar; verás el tiempo transcurrido.</div>
+                        <div class="form-hint mt-2">Cada chat tiene su propia memoria. Si el proveedor seleccionado falla, se reintenta automáticamente con el proveedor de respaldo.</div>
                     </div>
                 </div>
             </div>
