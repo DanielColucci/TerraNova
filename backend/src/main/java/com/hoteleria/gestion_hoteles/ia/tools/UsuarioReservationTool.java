@@ -2,6 +2,7 @@ package com.hoteleria.gestion_hoteles.ia.tools;
 
 import com.hoteleria.gestion_hoteles.entity.EstadoReservacion;
 import com.hoteleria.gestion_hoteles.entity.Reservacion;
+import com.hoteleria.gestion_hoteles.ia.dto.IaDtos.ReservacionInfo;
 import com.hoteleria.gestion_hoteles.ia.service.ToolAuditoria;
 import com.hoteleria.gestion_hoteles.seguridad.Seguridad;
 import com.hoteleria.gestion_hoteles.seguridad.UsuarioActual;
@@ -23,6 +24,9 @@ import java.util.Map;
 @Component
 public class UsuarioReservationTool {
 
+    private static final int LIMITE_RESERVACIONES = 15;
+    private static final int LIMITE_FOLIOS_DESAMBIGUAR = 10;
+
     public static final String SIN_RESERVACIONES =
             "Aún no tienes reservaciones, por lo que no puedo mostrarte información. ¿Deseas hacer una?";
 
@@ -38,21 +42,59 @@ public class UsuarioReservationTool {
     }
 
     @Tool(description = """
-            Muestra las reservaciones de la persona que está en el chat (la cuenta autenticada). NO necesita folio ni
-            correo: ya se conoce al usuario. Si no tiene ninguna, devuelve el mensaje obligatorio que debes decir tal cual.
+            Muestra las reservaciones de la persona que está en el chat (la cuenta autenticada, máximo 15 más recientes
+            más conteo total y resumen por estado). NO necesita folio ni correo: ya se conoce al usuario.
+            Si no tiene ninguna, devuelve el mensaje obligatorio que debes decir tal cual.
+            Puede filtrarse opcionalmente por estado (Confirmada, Pendiente_Pago, Pendiente o Cancelada).
             Úsala para «mi reservación», «cuándo es mi estancia», «cuánto pago», etc.
             """)
-    public Map<String, Object> misReservaciones() {
-        auditoria.registrar("misReservaciones", "");
+    public Map<String, Object> misReservaciones(
+            @ToolParam(description = "Estado opcional: Confirmada, Pendiente_Pago, Pendiente o Cancelada. Vacío para todas.", required = false)
+            String estado) {
+        auditoria.registrar("misReservaciones", "estado=" + estado);
         UsuarioActual u = Seguridad.actual().orElse(null);
         if (u == null) {
             return Filtros.error("No hay una sesión válida. Pide al usuario que inicie sesión de nuevo.");
         }
-        List<Reservacion> propias = reservacionService.listarDeUsuario(u.id());
-        if (propias.isEmpty()) {
+        List<Reservacion> todas = reservacionService.listarDeUsuario(u.id());
+        if (todas.isEmpty()) {
             return sinReservaciones();
         }
-        return Filtros.respuesta(propias.stream().map(reservationTool::info).toList(), "");
+
+        Map<String, Integer> resumenPorEstado = new LinkedHashMap<>();
+        for (Reservacion r : todas) {
+            resumenPorEstado.merge(r.getEstado().name(), 1, Integer::sum);
+        }
+
+        EstadoReservacion estadoFiltro = null;
+        if (!Filtros.vacio(estado)) {
+            estadoFiltro = parsearEstado(estado);
+            if (estadoFiltro == null) {
+                return Filtros.error("Estado no válido: '" + estado
+                        + "'. Usa Confirmada, Pendiente_Pago, Pendiente o Cancelada.");
+            }
+        }
+
+        final EstadoReservacion buscado = estadoFiltro;
+        List<Reservacion> filtradas = buscado == null ? todas
+                : todas.stream().filter(r -> r.getEstado() == buscado).toList();
+
+        List<ReservacionInfo> visibles = filtradas.stream()
+                .limit(LIMITE_RESERVACIONES)
+                .map(reservationTool::info)
+                .toList();
+
+        Map<String, Object> resp = Filtros.respuesta(visibles,
+                "No tienes reservaciones con estado " + (buscado == null ? "" : buscado.name()) + ".");
+        resp.put("total", filtradas.size());
+        resp.put("mostrando", visibles.size());
+        resp.put("totalCuenta", todas.size());
+        resp.put("resumenPorEstado", resumenPorEstado);
+        if (filtradas.size() > LIMITE_RESERVACIONES) {
+            resp.put("nota", "Mostrando las " + visibles.size() + " reservaciones más recientes de "
+                    + filtradas.size() + " resultados. Puedes filtrar por estado si buscas una en concreto.");
+        }
+        return resp;
     }
 
     @Tool(description = """
@@ -155,11 +197,24 @@ public class UsuarioReservationTool {
             return sinReservaciones();
         }
         if (activas.size() > 1) {
+            String folios = String.join(", ", activas.stream()
+                    .limit(LIMITE_FOLIOS_DESAMBIGUAR)
+                    .map(r -> "#" + r.getIdReservacion())
+                    .toList());
+            String sufijo = activas.size() > LIMITE_FOLIOS_DESAMBIGUAR ? " (mostrando los 10 más recientes)" : "";
             return Filtros.error("El usuario tiene " + activas.size() + " reservaciones activas (folios: "
-                    + String.join(", ", activas.stream().map(r -> "#" + r.getIdReservacion()).toList())
-                    + "). Pregúntale cuál quiere usar.");
+                    + folios + sufijo + "). Pregúntale cuál quiere usar.");
         }
         return activas.get(0).getIdReservacion();
+    }
+
+    private EstadoReservacion parsearEstado(String texto) {
+        String n = Filtros.normalizar(texto);
+        if (n.startsWith("confirm")) { return EstadoReservacion.Confirmada; }
+        if (n.contains("pago")) { return EstadoReservacion.Pendiente_Pago; }
+        if (n.startsWith("pendien")) { return EstadoReservacion.Pendiente; }
+        if (n.startsWith("cancel")) { return EstadoReservacion.Cancelada; }
+        return null;
     }
 
     private Map<String, Object> sinReservaciones() {

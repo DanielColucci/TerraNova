@@ -12,11 +12,13 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * Historia 5: dashboard ejecutivo. Reutiliza ConsultaService.ejecutivo() (misma consulta que el panel del gerente),
- * así las cifras coinciden con la pantalla. Solo lectura.
+ * Historia 5: dashboard ejecutivo. Reutiliza ConsultaService.ejecutivo() (misma consulta agregada que el panel del gerente),
+ * acotando las tablas de detalle por hotel y tipo para mantener respuestas compactas. Solo lectura.
  */
 @Component
 public class ExecutiveStatsTool {
+
+    private static final int LIMITE_DETALLE = 15;
 
     private final ConsultaService consultaService;
     private final ToolAuditoria auditoria;
@@ -27,7 +29,7 @@ public class ExecutiveStatsTool {
     }
 
     @Tool(description = """
-            Devuelve las métricas del dashboard ejecutivo: ocupación global (solo hoteles activos), habitaciones
+            Devuelve las métricas agregadas del dashboard ejecutivo: ocupación global (solo hoteles activos), habitaciones
             disponibles/ocupadas/en mantenimiento, ingreso diario en curso, costo de oportunidad por mantenimiento,
             ingreso potencial, ingresos cobrados en el mes, estancias activas, y el detalle por hotel y por tipo de habitación.
             Úsala para «cuál es la ocupación», «cuánto ingreso diario tenemos», «cuál es el costo de oportunidad»,
@@ -39,16 +41,24 @@ public class ExecutiveStatsTool {
         EjecutivoResumen r = consultaService.ejecutivo();
 
         List<EjecutivoHotel> hoteles = r.getHoteles().stream()
+                .limit(LIMITE_DETALLE)
                 .map(f -> new EjecutivoHotel(f.getHotel(), f.getCiudad(), f.isActivo(), f.getTotal(),
                         f.getDisponibles(), f.getOcupadas(), f.getMantenimiento(), f.getPctOcupacion(),
                         f.getIngreso(), f.getCosto()))
                 .toList();
         List<EjecutivoTipo> tipos = r.getTipos().stream()
+                .limit(LIMITE_DETALLE)
                 .map(t -> new EjecutivoTipo(t.getTipo(), t.getCapacidad(), t.getPrecio(), t.getTotal(),
                         t.getOcupadas(), t.getMantenimiento(), t.getPctOcupacion()))
                 .toList();
 
-        return new Ejecutivo("Los totales globales consideran solo hoteles activos",
+        String alcance = "Los totales globales consideran solo hoteles activos";
+        if (r.getHoteles().size() > LIMITE_DETALLE || r.getTipos().size() > LIMITE_DETALLE) {
+            alcance += " (mostrando hasta " + LIMITE_DETALLE + " hoteles de " + r.getHoteles().size()
+                    + " y hasta " + LIMITE_DETALLE + " tipos de " + r.getTipos().size() + ")";
+        }
+
+        return new Ejecutivo(alcance,
                 r.getTotal(), r.getDisponibles(), r.getOcupadas(), r.getMantenimiento(),
                 r.getPctOcupacion(), r.getPctDisponible(), r.getPctMantenimiento(),
                 r.getIngresoDiario(), r.getCostoOportunidad(), r.getIngresoPotencial(), r.getPctCosto(),

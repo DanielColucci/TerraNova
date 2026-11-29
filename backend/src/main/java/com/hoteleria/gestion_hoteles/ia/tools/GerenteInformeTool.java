@@ -13,9 +13,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Fase 6 · Herramienta del GERENTE (solo lectura): mismo informe que /gerente/informes, así las cifras coinciden. */
+/** Fase 6 · Herramienta del GERENTE (solo lectura): métricas agregadas del panel /gerente/informes con listas acotadas. */
 @Component
 public class GerenteInformeTool {
+
+    private static final int LIMITE_LISTA = 15;
+    private static final int LIMITE_COMPACTO = 10;
 
     private final ConsultaService consultaService;
     private final ToolAuditoria auditoria;
@@ -26,12 +29,12 @@ public class GerenteInformeTool {
     }
 
     @Tool(description = """
-            Informe gerencial completo con todos los datos crudos del panel del gerente: ingresos aprobados (total, pagos,
-            ticket promedio, ingreso por noche, serie por día/mes y comparativa contra el periodo anterior), ocupación
-            actual e histórica por hotel (habitaciones, ocupadas hoy, noches vendidas/disponibles), reservaciones por
-            estado (confirmadas, pendientes, pago vencido, canceladas, montos y % pérdidas), tipos de habitación más
-            rentables, evolución anual, temporada por mes, procedencia de huéspedes, origen de reservaciones (Web vs IA)
-            y métodos de pago. Úsala para cualquier consulta de métricas o datos crudos del gerente.
+            Informe gerencial con métricas agregadas del panel del gerente: ingresos aprobados (total, pagos,
+            ticket promedio, ingreso por noche, serie resumida por día/mes y comparativa contra el periodo anterior),
+            ocupación actual e histórica por hotel (habitaciones, ocupadas hoy, noches vendidas/disponibles),
+            reservaciones por estado (confirmadas, pendientes, pago vencido, canceladas, montos y % pérdidas),
+            tipos de habitación más rentables, evolución anual, temporada por mes, top 15 ciudades de procedencia,
+            origen de reservaciones (Web vs IA) y métodos de pago. Úsala para métricas o datos crudos del gerente.
             Fechas AAAA-MM-DD (opcionales: sin ellas usa el mes en curso). hotel opcional: nombre de la sede.
             """)
     public Map<String, Object> informeGerencial(
@@ -91,9 +94,16 @@ public class GerenteInformeTool {
             e.put("montoCancelado", g.estados.montoCancelado);
             m.put("reservacionesPorEstado", e);
 
+            // Serie de ingresos: como máximo los últimos 15 puntos para no inflar el contexto
+            List<GerenteInforme.FilaPeriodo> serieAcotada = g.periodo.size() > LIMITE_LISTA
+                    ? g.periodo.subList(g.periodo.size() - LIMITE_LISTA, g.periodo.size())
+                    : g.periodo;
             Map<String, Object> ingresosSerie = new LinkedHashMap<>();
             ingresosSerie.put("agrupacion", g.agrupacion);
-            ingresosSerie.put("detalle", g.periodo.stream().map(p -> {
+            if (g.periodo.size() > LIMITE_LISTA) {
+                ingresosSerie.put("nota", "Mostrando los últimos " + serieAcotada.size() + " de " + g.periodo.size() + " puntos del periodo.");
+            }
+            ingresosSerie.put("detalle", serieAcotada.stream().map(p -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("periodo", p.etiqueta);
                 row.put("ingresos", p.ingresos);
@@ -101,7 +111,7 @@ public class GerenteInformeTool {
             }).toList());
             m.put("ingresosPorPeriodo", ingresosSerie);
 
-            m.put("hoteles", g.hoteles.stream().map(f -> {
+            m.put("hoteles", g.hoteles.stream().limit(LIMITE_LISTA).map(f -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("hotel", f.hotel);
                 row.put("ciudad", f.ciudad);
@@ -116,8 +126,11 @@ public class GerenteInformeTool {
                 row.put("participacionIngresoPct", f.pctIngreso);
                 return row;
             }).toList());
+            if (g.hoteles.size() > LIMITE_LISTA) {
+                m.put("totalHoteles", g.hoteles.size());
+            }
 
-            m.put("tiposMasRentables", g.tipos.stream().map(t -> {
+            m.put("tiposMasRentables", g.tipos.stream().limit(LIMITE_LISTA).map(t -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("tipo", t.tipo);
                 row.put("ingresos", t.ingresos);
@@ -128,8 +141,14 @@ public class GerenteInformeTool {
                 row.put("participacionPct", t.pctIngreso);
                 return row;
             }).toList());
+            if (g.tipos.size() > LIMITE_LISTA) {
+                m.put("totalTipos", g.tipos.size());
+            }
 
-            m.put("evolucionAnual", g.anios.stream().map(a -> {
+            List<GerenteInforme.FilaClave> aniosAcotados = g.anios.size() > LIMITE_COMPACTO
+                    ? g.anios.subList(g.anios.size() - LIMITE_COMPACTO, g.anios.size())
+                    : g.anios;
+            m.put("evolucionAnual", aniosAcotados.stream().map(a -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("anio", a.etiqueta);
                 row.put("pagos", a.total);
@@ -137,7 +156,7 @@ public class GerenteInformeTool {
                 return row;
             }).toList());
 
-            m.put("temporadaPorMes", g.meses.stream().map(mes -> {
+            m.put("temporadaPorMes", g.meses.stream().limit(12).map(mes -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("mes", mes.etiqueta);
                 row.put("pagos", mes.total);
@@ -145,15 +164,18 @@ public class GerenteInformeTool {
                 return row;
             }).toList());
 
-            m.put("procedenciaHuespedes", g.procedencia.stream().map(pr -> {
+            m.put("procedenciaHuespedes", g.procedencia.stream().limit(LIMITE_LISTA).map(pr -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("ciudad", pr.etiqueta);
                 row.put("reservaciones", pr.total);
                 row.put("monto", pr.monto);
                 return row;
             }).toList());
+            if (g.procedencia.size() > LIMITE_LISTA) {
+                m.put("procedenciaNota", "Mostrando top " + LIMITE_LISTA + " de " + g.procedencia.size() + " ciudades.");
+            }
 
-            m.put("origenReservaciones", g.origen.stream().map(or -> {
+            m.put("origenReservaciones", g.origen.stream().limit(LIMITE_COMPACTO).map(or -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("origen", or.etiqueta);
                 row.put("reservaciones", or.total);
@@ -162,7 +184,7 @@ public class GerenteInformeTool {
                 return row;
             }).toList());
 
-            m.put("metodosPago", g.metodos.stream().map(mp -> {
+            m.put("metodosPago", g.metodos.stream().limit(LIMITE_COMPACTO).map(mp -> {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("metodo", mp.etiqueta);
                 row.put("pagos", mp.total);

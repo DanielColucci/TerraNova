@@ -45,7 +45,7 @@ public class HotelAiController {
 
     @PostMapping("/ask")
     public RespuestaIA preguntar(@RequestBody HotelQuestion request,
-                                 @RequestParam(defaultValue = "gemini") String model,
+                                 @RequestParam(defaultValue = "groq") String model,
                                  @RequestParam(required = false) String conversationId) {
         return assistantService.preguntar(request.pregunta(), model, conversationId);
     }

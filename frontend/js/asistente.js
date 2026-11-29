@@ -89,7 +89,7 @@
         function leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
         function modeloElegido() {
             var r = document.querySelector('input[name="modelo"]:checked');
-            return r ? r.value : 'gemini';
+            return r ? r.value : 'groq';
         }
 
         function pedir(path, opciones) {

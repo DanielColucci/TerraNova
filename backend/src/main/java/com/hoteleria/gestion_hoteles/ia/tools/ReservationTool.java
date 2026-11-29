@@ -10,11 +10,11 @@ import com.hoteleria.gestion_hoteles.exception.ReglaNegocioException;
 import com.hoteleria.gestion_hoteles.ia.dto.IaDtos.ReservacionInfo;
 import com.hoteleria.gestion_hoteles.ia.service.ConfirmacionAcciones;
 import com.hoteleria.gestion_hoteles.ia.service.ToolAuditoria;
+import com.hoteleria.gestion_hoteles.repository.TipoHabitacionRepository;
 import com.hoteleria.gestion_hoteles.seguridad.Seguridad;
 import com.hoteleria.gestion_hoteles.seguridad.UsuarioActual;
-import com.hoteleria.gestion_hoteles.service.HotelService;
+import com.hoteleria.gestion_hoteles.service.ConsultaService;
 import com.hoteleria.gestion_hoteles.service.ReservacionService;
-import com.hoteleria.gestion_hoteles.service.TipoHabitacionService;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
@@ -34,20 +34,18 @@ import java.util.Optional;
 @Component
 public class ReservationTool {
 
-    private static final int LIMITE = 30;
-
     private final ReservacionService reservacionService;
-    private final HotelService hotelService;
-    private final TipoHabitacionService tipoService;
+    private final ConsultaService consultaService;
+    private final TipoHabitacionRepository tipoRepository;
     private final ToolAuditoria auditoria;
     private final ConfirmacionAcciones confirmaciones;
 
-    public ReservationTool(ReservacionService reservacionService, HotelService hotelService,
-                           TipoHabitacionService tipoService, ToolAuditoria auditoria,
+    public ReservationTool(ReservacionService reservacionService, ConsultaService consultaService,
+                           TipoHabitacionRepository tipoRepository, ToolAuditoria auditoria,
                            ConfirmacionAcciones confirmaciones) {
         this.reservacionService = reservacionService;
-        this.hotelService = hotelService;
-        this.tipoService = tipoService;
+        this.consultaService = consultaService;
+        this.tipoRepository = tipoRepository;
         this.auditoria = auditoria;
         this.confirmaciones = confirmaciones;
     }
@@ -306,26 +304,28 @@ public class ReservationTool {
     // ------------------------------------------------------------------ utilidades
 
     private Hotel hotelUnico(String nombre) {
-        List<Hotel> coinciden = hotelService.listar().stream()
+        List<Hotel> sedes = consultaService.sedes();
+        List<Hotel> coinciden = sedes.stream()
                 .filter(h -> Filtros.coincide(h.getNombre(), nombre, Filtros.IGNORAR_HOTEL)).toList();
         if (coinciden.isEmpty()) {
             throw new ReglaNegocioException("No se encontró ningún hotel llamado '" + nombre + "'. Hoteles registrados: "
-                    + String.join(", ", hotelService.listar().stream().map(Hotel::getNombre).toList()) + ".");
+                    + String.join(", ", sedes.stream().limit(20).map(Hotel::getNombre).toList()) + ".");
         }
         if (coinciden.size() > 1) {
             throw new ReglaNegocioException("'" + nombre + "' coincide con varios hoteles ("
-                    + String.join(", ", coinciden.stream().map(Hotel::getNombre).toList())
+                    + String.join(", ", coinciden.stream().limit(10).map(Hotel::getNombre).toList())
                     + "). Pregunta al usuario en cuál quiere reservar.");
         }
         return coinciden.get(0);
     }
 
     private TipoHabitacion tipoPorNombre(String nombre) {
-        return tipoService.listar().stream()
+        List<TipoHabitacion> tipos = tipoRepository.findAllByOrderByNombreAsc();
+        return tipos.stream()
                 .filter(t -> Filtros.coincide(t.getNombre(), nombre, Filtros.IGNORAR_TIPO))
                 .findFirst()
                 .orElseThrow(() -> new ReglaNegocioException("No se encontró el tipo de habitación '" + nombre
-                        + "'. Tipos registrados: " + String.join(", ", tipoService.listar().stream().map(TipoHabitacion::getNombre).toList()) + "."));
+                        + "'. Tipos registrados: " + String.join(", ", tipos.stream().limit(20).map(TipoHabitacion::getNombre).toList()) + "."));
     }
 
     private Habitacion elegir(List<Habitacion> libres, String numero) {

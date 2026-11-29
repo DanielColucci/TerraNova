@@ -1,25 +1,29 @@
 package com.hoteleria.gestion_hoteles.ia.tools;
 
+import com.hoteleria.gestion_hoteles.dto.EjecutivoResumen;
 import com.hoteleria.gestion_hoteles.entity.Hotel;
 import com.hoteleria.gestion_hoteles.ia.dto.IaDtos.HotelInfo;
 import com.hoteleria.gestion_hoteles.ia.service.ToolAuditoria;
-import com.hoteleria.gestion_hoteles.service.HotelService;
+import com.hoteleria.gestion_hoteles.service.ConsultaService;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Catálogo de hoteles (mismos datos que el CRUD de Hoteles). Solo lectura. */
+/** Catálogo de hoteles (solo lectura, con conteos agregados sin cargar habitaciones en memoria). */
 @Component
 public class HotelInfoTool {
 
-    private final HotelService hotelService;
+    private static final int LIMITE = 20;
+
+    private final ConsultaService consultaService;
     private final ToolAuditoria auditoria;
 
-    public HotelInfoTool(HotelService hotelService, ToolAuditoria auditoria) {
-        this.hotelService = hotelService;
+    public HotelInfoTool(ConsultaService consultaService, ToolAuditoria auditoria) {
+        this.consultaService = consultaService;
         this.auditoria = auditoria;
     }
 
@@ -35,15 +39,28 @@ public class HotelInfoTool {
             String nombreHotel) {
 
         auditoria.registrar("consultarHoteles", "nombreHotel=" + nombreHotel);
-        List<Hotel> todos = hotelService.listar();
-        List<HotelInfo> resultado = todos.stream()
+        List<Hotel> todos = consultaService.sedes();
+        Map<String, Long> conteoPorHotel = new HashMap<>();
+        for (EjecutivoResumen.FilaHotel f : consultaService.ejecutivo().getHoteles()) {
+            conteoPorHotel.put(f.getHotel(), f.getTotal());
+        }
+
+        List<HotelInfo> filtrados = todos.stream()
                 .filter(h -> Filtros.vacio(nombreHotel) || Filtros.coincide(h.getNombre(), nombreHotel, Filtros.IGNORAR_HOTEL))
-                .map(h -> new HotelInfo(h.getIdHotel(), h.getNombre(), h.getDireccion(), h.getCiudad(),
-                        h.getTelefono(), h.getCorreo(), Boolean.TRUE.equals(h.getActivo()), h.getTotalHabitaciones()))
+                .map(h -> new HotelInfo(h.getIdHotel(), h.getNombre(), h.getCiudad(), h.getDireccion(),
+                        h.getTelefono(), h.getCorreo(), Boolean.TRUE.equals(h.getActivo()),
+                        conteoPorHotel.getOrDefault(h.getNombre(), 0L)))
                 .toList();
 
-        String registrados = String.join(", ", todos.stream().map(Hotel::getNombre).toList());
-        return Filtros.respuesta(resultado,
+        List<HotelInfo> visibles = filtrados.size() > LIMITE ? filtrados.subList(0, LIMITE) : filtrados;
+        String registrados = String.join(", ", todos.stream().limit(LIMITE).map(Hotel::getNombre).toList());
+        Map<String, Object> r = Filtros.respuesta(visibles,
                 "No se encontró ningún hotel con ese nombre. Hoteles registrados: " + registrados + ".");
+        r.put("total", filtrados.size());
+        if (filtrados.size() > LIMITE) {
+            r.put("mostrando", visibles.size());
+            r.put("nota", "Mostrando " + visibles.size() + " de " + filtrados.size() + " hoteles.");
+        }
+        return r;
     }
 }

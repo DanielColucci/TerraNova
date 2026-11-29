@@ -33,7 +33,7 @@ public class ChatController {
 
     @PostMapping(produces = "text/plain;charset=UTF-8")
     public String chat(@RequestBody String prompt,
-                       @RequestParam(defaultValue = "gemini") String model,
+                       @RequestParam(defaultValue = "groq") String model,
                        @RequestParam(required = false) String conversationId) {
         return assistantService.preguntar(extraerPregunta(prompt), model, conversationId).respuesta();
     }

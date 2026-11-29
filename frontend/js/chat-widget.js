@@ -33,7 +33,7 @@
         function modelo() {
             var m = leer(CLAVE_MODELO);
             if (m === 'ollama') { m = 'groq'; guardar(CLAVE_MODELO, 'groq'); }
-            return m || 'gemini';
+            return m || 'groq';
         }
 
         function pedir(path, op) {

@@ -9,13 +9,13 @@ import org.springframework.context.annotation.Configuration;
 /**
  * Memoria de conversación del asistente. Guarda los mensajes en MySQL (tabla SPRING_AI_CHAT_MEMORY) mediante el
  * ChatMemoryRepository JDBC de Spring AI, así que sobrevive al reinicio de la aplicación.
- * Ventana de 20 mensajes (10 preguntas + 10 respuestas): suficiente para reunir los datos de una reservación
- * sin enviar historiales enormes al modelo (cada mensaje consume tokens).
+ * Ventana de 10 mensajes (5 preguntas + 5 respuestas): suficiente para mantener el contexto de una reservación
+ * sin reenviar historiales grandes al modelo en cada turno.
  */
 @Configuration
 public class MemoryConfig {
 
-    public static final int MAX_MENSAJES = 20;
+    public static final int MAX_MENSAJES = 10;
 
     @Bean
     ChatMemory chatMemory(ChatMemoryRepository repository) {

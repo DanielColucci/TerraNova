@@ -30,9 +30,10 @@
         <span class="promo-badge mb-3 anim-in" style="--d:0s"><i class="bi bi-stars me-1"></i>Promoción de temporada · reserva directo y ahorra</span>
         <h1 class="mb-3 anim-in" style="--d:.12s">Descansa en TerraNova</h1>
         <p class="lead mb-4 mx-auto anim-in" style="max-width:40rem;--d:.24s">Habitaciones cómodas, atención cercana y la mejor tarifa cuando reservas con nosotros.
-            Usa el chat de la esquina para reservar en un par de minutos.</p>
+            Reserva directo en línea o usa el asistente de IA en la esquina.</p>
         <div class="d-flex flex-wrap gap-2 justify-content-center anim-in" style="--d:.36s">
-            <button type="button" class="btn btn-emerald btn-lg px-4" data-abrir-chat><i class="bi bi-chat-dots me-2"></i>Reservar con el asistente</button>
+            <button type="button" class="btn btn-emerald btn-lg px-4" data-abrir-reserva-manual><i class="bi bi-calendar-plus me-2"></i>Reservar habitación</button>
+            <button type="button" class="btn btn-soft btn-lg px-4" data-abrir-chat><i class="bi bi-chat-dots me-2"></i>Reservar con el asistente</button>
             <a href="#habitaciones" class="btn btn-soft btn-lg px-4">Ver precios</a>
         </div>
         <div class="scroll-hint anim-in" style="--d:.8s"><i class="bi bi-chevron-double-down"></i></div>
@@ -64,9 +65,12 @@
         <div class="d-flex justify-content-between align-items-end mb-3 flex-wrap gap-2">
             <div>
                 <h2 class="fw-bold mb-0">Mis reservaciones</h2>
-                <p class="text-secondary mb-0 small">Tus últimas estancias. Para cambiar fechas pídelo en el chat.</p>
+                <p class="text-secondary mb-0 small">Tus últimas estancias. Reserva directo o pide cambios en el chat.</p>
             </div>
-            <a href="/mis-reservaciones" class="btn btn-soft btn-sm">Ver todas <i class="bi bi-arrow-right ms-1"></i></a>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-emerald btn-sm" data-abrir-reserva-manual><i class="bi bi-calendar-plus me-1"></i>Nueva reservación</button>
+                <a href="/mis-reservaciones" class="btn btn-soft btn-sm">Ver todas <i class="bi bi-arrow-right ms-1"></i></a>
+            </div>
         </div>
         <div id="misResBox"></div>
     </section>
@@ -87,12 +91,14 @@
 <script src="/js/terranova.js"></script>
 <script src="/js/chat-widget.js"></script>
 <script src="/js/layout.js"></script>
+<script src="/js/reserva-usuario.js"></script>
 <script src="/js/video-scroll.js"></script>
 <script>
 (function () {
     TNLayout.init({ sinSidebar: true, roles: ['USUARIO', 'ADMINISTRADOR'] }).then(function (u) {
         var navU = document.getElementById('navUsuario');
         if (navU) { navU.textContent = u.nombre; }
+        TNReservaUsuario.init();
         return TN.get('/api/usuario/inicio');
     }).then(function (data) {
         var resBox = document.getElementById('misResBox');
@@ -100,7 +106,10 @@
         if (!res.length) {
             resBox.innerHTML = '<div class="card-tn card-body-tn text-center text-secondary">'
                 + '<i class="bi bi-calendar-x fs-3 d-block mb-2" style="color:var(--tn-accent)"></i>Aún no tienes reservaciones.'
-                + '<div class="mt-3"><button type="button" class="btn btn-tn btn-sm" data-abrir-chat>Reservar ahora</button></div></div>';
+                + '<div class="mt-3 d-flex flex-wrap gap-2 justify-content-center">'
+                + '<button type="button" class="btn btn-emerald btn-sm" data-abrir-reserva-manual><i class="bi bi-calendar-plus me-1"></i>Reservar habitación</button>'
+                + '<button type="button" class="btn btn-soft btn-sm" data-abrir-chat><i class="bi bi-chat-dots me-1"></i>Reservar con IA</button>'
+                + '</div></div>';
         } else {
             resBox.innerHTML = '<div class="row g-3">' + res.map(function (r) {
                 var cls = r.estado === 'Confirmada' ? 'estado-disponible' : (r.estado === 'Cancelada' ? 'estado-ocupada' : 'estado-mantenimiento');
@@ -127,16 +136,22 @@
                     + '<div class="d-flex justify-content-between align-items-end">'
                     + '<span class="small text-muted"><i class="bi bi-people me-1"></i>Hasta <strong>' + TN.esc(t.capacidad) + '</strong> personas</span>'
                     + '<span class="precio">' + TN.money(t.precio) + '</span></div>'
-                    + '<button type="button" class="btn btn-soft btn-sm mt-3 w-100" data-abrir-chat data-mensaje="Quiero reservar una habitación ' + TN.esc(t.nombre) + '">'
-                    + '<i class="bi bi-chat-dots me-1"></i>Reservar esta habitación</button></div></div></div>';
+                    + '<div class="d-flex gap-2 mt-3">'
+                    + '<button type="button" class="btn btn-emerald btn-sm flex-fill" data-abrir-reserva-manual data-tipo-id="' + TN.esc(t.idTipo) + '">'
+                    + '<i class="bi bi-calendar-plus me-1"></i>Reservar habitación</button>'
+                    + '<button type="button" class="btn btn-soft btn-sm" title="Reservar con el asistente de IA" aria-label="Reservar con el asistente" data-abrir-chat data-mensaje="Quiero reservar una habitación ' + TN.esc(t.nombre) + '">'
+                    + '<i class="bi bi-chat-dots"></i></button>'
+                    + '</div></div></div></div>';
             }).join('');
         }
 
         var hotelesBox = document.getElementById('hotelesBox');
         hotelesBox.innerHTML = (data.hoteles || []).map(function (h) {
-            return '<div class="col-md-6 col-lg-4 reveal"><div class="card-tn card-body-tn">'
-                + '<div class="fw-bold">' + TN.esc(h.nombre) + '</div>'
-                + '<div class="small text-muted"><i class="bi bi-geo-alt me-1"></i>' + TN.esc(h.direccion) + ' · ' + TN.esc(h.ciudad) + '</div>'
+            return '<div class="col-md-6 col-lg-4 reveal"><div class="card-tn card-body-tn d-flex flex-column justify-content-between gap-2">'
+                + '<div><div class="fw-bold">' + TN.esc(h.nombre) + '</div>'
+                + '<div class="small text-muted"><i class="bi bi-geo-alt me-1"></i>' + TN.esc(h.direccion) + ' · ' + TN.esc(h.ciudad) + '</div></div>'
+                + '<div><button type="button" class="btn btn-soft btn-sm" data-abrir-reserva-manual data-hotel-id="' + TN.esc(h.idHotel) + '">'
+                + '<i class="bi bi-calendar-plus me-1"></i>Reservar en esta sede</button></div>'
                 + '</div></div>';
         }).join('');
 
