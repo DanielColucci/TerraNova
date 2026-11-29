@@ -315,7 +315,8 @@ public class HotelAssistantService {
         long ms = (System.nanoTime() - inicio) / 1_000_000;
 
         if (fallo != null) {
-            log.warn("[IA] fallo con {} tras {} ms: {}", nombreModelo, ms, fallo.toString());
+            log.error("[IA] fallo con {} tras {} ms | causa completa: {}",
+                    nombreModelo, ms, describirCausa(fallo), fallo);
             throw new AsistenteNoDisponibleException(mensajeDeFallo(nombreModelo, fallo), fallo);
         }
 
@@ -503,5 +504,48 @@ public class HotelAssistantService {
         }
         return "No se pudo obtener respuesta de Gemini. Verifica que la API key (GEMINI_API_KEY) sea válida "
                 + "y que tengas conexión a internet.";
+    }
+
+    /** Construye la cadena completa de causas (clase, mensaje y código HTTP/interno si existe) para diagnóstico en logs. */
+    private static String describirCausa(Throwable error) {
+        StringBuilder sb = new StringBuilder();
+        Throwable actual = error;
+        int nivel = 0;
+        while (actual != null && nivel < 10) {
+            if (nivel > 0) {
+                sb.append(" -> caused by: ");
+            }
+            sb.append(actual.getClass().getName());
+            String extra = extraerCodigo(actual);
+            if (!extra.isEmpty()) {
+                sb.append(" [").append(extra).append("]");
+            }
+            if (actual.getMessage() != null && !actual.getMessage().isBlank()) {
+                sb.append(": ").append(actual.getMessage());
+            }
+            actual = actual.getCause();
+            nivel++;
+        }
+        return sb.toString();
+    }
+
+    /** Extrae código HTTP o estado interno de excepciones de SDK (ej. Google GenAI ApiException: code() / status()). */
+    private static String extraerCodigo(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        for (String metodo : List.of("code", "status", "getStatusCode", "getStatusText")) {
+            try {
+                var m = t.getClass().getMethod(metodo);
+                Object v = m.invoke(t);
+                if (v != null && !String.valueOf(v).isBlank()) {
+                    if (!sb.isEmpty()) {
+                        sb.append(", ");
+                    }
+                    sb.append(metodo).append('=').append(v);
+                }
+            } catch (ReflectiveOperationException ignored) {
+                // la excepción no expone ese método
+            }
+        }
+        return sb.toString();
     }
 }

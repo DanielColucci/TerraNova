@@ -6,6 +6,7 @@ import com.hoteleria.gestion_hoteles.entity.Usuario;
 import com.hoteleria.gestion_hoteles.seguridad.Seguridad;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -88,6 +89,44 @@ public class UsuariosAdminController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("mensaje", "Cuenta " + u.getCorreo() + (req.activo() ? " activada." : " desactivada."));
         m.put("usuario", ApiMapper.usuario(u));
+        return m;
+    }
+
+    @PatchMapping("/{id}/verificar")
+    public Map<String, Object> verificarManual(@PathVariable Long id) {
+        var u = authService.verificarManual(id);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mensaje", "Cuenta " + u.getCorreo() + " verificada y activada manualmente.");
+        m.put("usuario", ApiMapper.usuario(u));
+        return m;
+    }
+
+    @GetMapping("/{id}/impacto")
+    public Map<String, Object> impactoEliminacion(@PathVariable Long id) {
+        var imp = authService.impactoEliminacion(id, Seguridad.actual().orElseThrow().id());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("idUsuario", imp.idUsuario());
+        m.put("nombre", imp.nombre());
+        m.put("correo", imp.correo());
+        m.put("rol", imp.rol().name());
+        m.put("verified", imp.verified());
+        m.put("activo", imp.activo());
+        m.put("reservaciones", imp.reservaciones());
+        m.put("checkins", imp.checkins());
+        m.put("puedeEliminar", imp.puedeEliminar());
+        m.put("motivoBloqueo", imp.motivoBloqueo());
+        m.put("advertencia", "Esta acción es irreversible y liberará el correo para futuros registros. "
+                + "Sus registros históricos (reservaciones y check-ins) se conservarán desvinculados (id_usuario / id_usuario_checkin en NULL).");
+        return m;
+    }
+
+    @DeleteMapping("/{id}")
+    public Map<String, Object> eliminar(@PathVariable Long id) {
+        var imp = authService.eliminarDefinitivamente(id, Seguridad.actual().orElseThrow().id());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mensaje", "Cuenta " + imp.correo() + " eliminada definitivamente (correo liberado).");
+        m.put("reservacionesDesvinculadas", imp.reservaciones());
+        m.put("checkinsDesvinculados", imp.checkins());
         return m;
     }
 }

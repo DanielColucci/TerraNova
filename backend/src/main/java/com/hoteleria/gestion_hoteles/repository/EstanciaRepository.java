@@ -3,6 +3,7 @@ package com.hoteleria.gestion_hoteles.repository;
 import com.hoteleria.gestion_hoteles.entity.Estancia;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -40,4 +41,10 @@ public interface EstanciaRepository extends JpaRepository<Estancia, Long> {
     /** Ingresos cobrados (check-outs) desde una fecha; 0 si no hay. */
     @Query("select coalesce(sum(e.total), 0) from Estancia e where e.fechaSalidaReal >= :desde")
     BigDecimal ingresosDesde(@Param("desde") LocalDateTime desde);
+
+    long countByIdUsuarioCheckin(Long idUsuarioCheckin);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Estancia e set e.idUsuarioCheckin = null where e.idUsuarioCheckin = :idUsuario")
+    int desvincularUsuarioCheckin(@Param("idUsuario") Long idUsuario);
 }

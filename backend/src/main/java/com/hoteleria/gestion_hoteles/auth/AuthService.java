@@ -2,6 +2,8 @@ package com.hoteleria.gestion_hoteles.auth;
 
 import com.hoteleria.gestion_hoteles.entity.Rol;
 import com.hoteleria.gestion_hoteles.entity.Usuario;
+import com.hoteleria.gestion_hoteles.repository.EstanciaRepository;
+import com.hoteleria.gestion_hoteles.repository.ReservacionRepository;
 import com.hoteleria.gestion_hoteles.repository.UsuarioRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,18 +37,31 @@ public class AuthService {
     /** Token en claro (solo para armar el correo) junto con la cuenta. */
     public record Emitido(Usuario usuario, String token) { }
 
+    /** Resumen de impacto antes de eliminar definitivamente una cuenta. */
+    public record ImpactoEliminacion(Long idUsuario, String nombre, String correo, Rol rol,
+                                     boolean verified, boolean activo,
+                                     long reservaciones, long checkins,
+                                     boolean puedeEliminar, String motivoBloqueo) { }
+
     private static final Pattern CORREO = Pattern.compile("^[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+$");
     private static final long HORAS_TOKEN = 24;
     private static final Duration ESPERA_REENVIO = Duration.ofSeconds(60);
 
     private final UsuarioRepository usuarioRepository;
+    private final ReservacionRepository reservacionRepository;
+    private final EstanciaRepository estanciaRepository;
     private final PasswordEncoder passwordEncoder;
     private final SecureRandom random = new SecureRandom();
     /** Límite de frecuencia por correo (en memoria; no depende de que la cuenta exista). */
     private final Map<String, Instant> ultimoEnvio = new ConcurrentHashMap<>();
 
-    public AuthService(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(UsuarioRepository usuarioRepository,
+                       ReservacionRepository reservacionRepository,
+                       EstanciaRepository estanciaRepository,
+                       PasswordEncoder passwordEncoder) {
         this.usuarioRepository = usuarioRepository;
+        this.reservacionRepository = reservacionRepository;
+        this.estanciaRepository = estanciaRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -182,8 +197,57 @@ public class AuthService {
         if (!activo && u.getIdUsuario().equals(idActor)) {
             throw new AuthException(400, "No puedes desactivar tu propia cuenta.");
         }
+        if (!activo && u.getRol() == Rol.ADMINISTRADOR && u.isActivo()
+                && usuarioRepository.countByRolAndActivoTrue(Rol.ADMINISTRADOR) <= 1) {
+            throw new AuthException(400, "Debe quedar al menos un administrador activo.");
+        }
         u.setActivo(activo);
         return usuarioRepository.save(u);
+    }
+
+    /** El administrador verifica/activa manualmente una cuenta que seguía pendiente de confirmar su correo. */
+    @Transactional
+    public Usuario verificarManual(Long id) {
+        Usuario u = usuarioRepository.findById(id).orElseThrow(() -> new AuthException(404, "La cuenta no existe."));
+        u.setVerified(true);
+        u.setTokenHash(null);
+        u.setTokenExpira(null);
+        u.setActivo(true);
+        return usuarioRepository.save(u);
+    }
+
+    /** Devuelve el resumen de impacto previo a eliminar definitivamente un usuario. */
+    @Transactional(readOnly = true)
+    public ImpactoEliminacion impactoEliminacion(Long id, Long idActor) {
+        Usuario u = usuarioRepository.findById(id).orElseThrow(() -> new AuthException(404, "La cuenta no existe."));
+        long reservaciones = reservacionRepository.countByIdUsuario(id);
+        long checkins = estanciaRepository.countByIdUsuarioCheckin(id);
+        String motivo = null;
+        if (u.getIdUsuario().equals(idActor)) {
+            motivo = "No puedes eliminar tu propia cuenta.";
+        } else if (u.getRol() == Rol.ADMINISTRADOR && u.isActivo()
+                && usuarioRepository.countByRolAndActivoTrue(Rol.ADMINISTRADOR) <= 1) {
+            motivo = "No se puede eliminar al último administrador activo.";
+        }
+        return new ImpactoEliminacion(u.getIdUsuario(), u.getNombre(), u.getCorreo(), u.getRol(),
+                u.isVerified(), u.isActivo(), reservaciones, checkins, motivo == null, motivo);
+    }
+
+    /**
+     * Elimina definitivamente al usuario (liberando su correo) y desvincula sus registros históricos
+     * poniendo reservacion.id_usuario = NULL y estancia.id_usuario_checkin = NULL para respetar las FKs de MySQL.
+     */
+    @Transactional
+    public ImpactoEliminacion eliminarDefinitivamente(Long id, Long idActor) {
+        ImpactoEliminacion imp = impactoEliminacion(id, idActor);
+        if (!imp.puedeEliminar()) {
+            throw new AuthException(400, imp.motivoBloqueo());
+        }
+        reservacionRepository.desvincularUsuario(id);
+        estanciaRepository.desvincularUsuarioCheckin(id);
+        usuarioRepository.deleteById(id);
+        usuarioRepository.flush();
+        return imp;
     }
 
     // ------------------------------------------------------------------ internos

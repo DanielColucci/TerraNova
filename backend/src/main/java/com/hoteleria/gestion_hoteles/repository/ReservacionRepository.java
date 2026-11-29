@@ -5,6 +5,7 @@ import com.hoteleria.gestion_hoteles.entity.Reservacion;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -90,4 +91,10 @@ public interface ReservacionRepository extends JpaRepository<Reservacion, Long> 
 
     @Query("select distinct year(r.fechaEntrada) from Reservacion r")
     List<Integer> aniosConReservaciones();
+
+    long countByIdUsuario(Long idUsuario);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Reservacion r set r.idUsuario = null where r.idUsuario = :idUsuario")
+    int desvincularUsuario(@Param("idUsuario") Long idUsuario);
 }
